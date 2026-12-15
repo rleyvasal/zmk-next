@@ -6,6 +6,8 @@
 
 #define DT_DRV_COMPAT zmk_combos
 
+#include <errno.h>
+
 #include <zephyr/device.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/dlist.h>
@@ -15,6 +17,7 @@
 #include <drivers/behavior.h>
 
 #include <zmk/behavior.h>
+#include <zmk/combos.h>
 #include <zmk/event_manager.h>
 #include <zmk/events/position_state_changed.h>
 #include <zmk/events/keycode_state_changed.h>
@@ -139,6 +142,30 @@ static const struct combo_cfg compiled_combos[1] = {};
 #endif
 
 static struct combo_cfg combos[COMBO_CAPACITY];
+
+size_t zmk_combo_compiled_count(void) { return COMPILED_COMBO_COUNT; }
+
+int zmk_combo_compiled_get(size_t index, struct zmk_combo_compiled_info *info) {
+    if (!info) {
+        return -EINVAL;
+    }
+    if (index >= COMPILED_COMBO_COUNT) {
+        return -ENOENT;
+    }
+
+    const struct combo_cfg *compiled = &compiled_combos[index];
+
+    *info = (struct zmk_combo_compiled_info){
+        .key_positions = compiled->key_positions,
+        .key_position_len = compiled->key_position_len,
+        .timeout_ms = compiled->timeout_ms,
+        .require_prior_idle_ms = compiled->require_prior_idle_ms,
+        .layer_mask = compiled->layer_mask,
+        .slow_release = compiled->slow_release,
+        .behavior = compiled->behavior,
+    };
+    return 0;
+}
 static size_t combo_count;
 
 // We need at least 4 bytes to avoid alignment issues
