@@ -13,6 +13,8 @@
 #include <pb_encode.h>
 
 #include <zmk/runtime_config.h>
+#include <zmk/behavior.h>
+#include <zmk/combos.h>
 #include <zmk/keymap.h>
 #include <zmk/physical_layouts.h>
 #include <zmk/studio/rpc.h>
@@ -115,6 +117,7 @@ static bool encode_runtime_features(pb_ostream_t *stream, const pb_field_t *fiel
         zmk_runtime_config_RuntimeFeature_RUNTIME_FEATURE_HOLD_TAP_QUICK_TAP,
         zmk_runtime_config_RuntimeFeature_RUNTIME_FEATURE_HOLD_TAP_REQUIRE_PRIOR_IDLE,
         zmk_runtime_config_RuntimeFeature_RUNTIME_FEATURE_TAP_DANCES,
+        zmk_runtime_config_RuntimeFeature_RUNTIME_FEATURE_COMPILED_COMBO_LIST,
     };
 
     ARG_UNUSED(arg);
@@ -483,6 +486,79 @@ static bool encode_combos(pb_ostream_t *stream, const pb_field_t *field, void *c
     }
 
     return true;
+}
+
+static bool encode_compiled_combo_positions(pb_ostream_t *stream, const pb_field_t *field,
+                                            void *const *arg) {
+    const struct zmk_combo_compiled_info *combo = *arg;
+
+    if (!combo || combo->key_position_len <= 0) {
+        return false;
+    }
+
+    for (int16_t i = 0; i < combo->key_position_len; i++) {
+        if (combo->key_positions[i] < 0 || !pb_encode_tag_for_field(stream, field) ||
+            !pb_encode_varint(stream, (uint32_t)combo->key_positions[i])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool encode_compiled_combos(pb_ostream_t *stream, const pb_field_t *field,
+                                   void *const *arg) {
+    size_t count = zmk_combo_compiled_count();
+
+    ARG_UNUSED(arg);
+
+    for (size_t i = 0; i < count; i++) {
+        struct zmk_combo_compiled_info combo;
+        zmk_runtime_config_ComboDefinition wire_combo =
+            zmk_runtime_config_ComboDefinition_init_zero;
+
+        if (zmk_combo_compiled_get(i, &combo) != 0) {
+            return false;
+        }
+
+        // The output is described by its Studio local ID, the same as a
+        // runtime compiled_behavior action. A behavior without one (not
+        // exposed to Studio) is listed with no output rather than dropped.
+        zmk_behavior_local_id_t local_id = zmk_behavior_get_local_id(combo.behavior.behavior_dev);
+
+        wire_combo.id = (uint32_t)i;
+        wire_combo.timeout_ms = combo.timeout_ms > 0 ? (uint32_t)combo.timeout_ms : 0U;
+        wire_combo.require_prior_idle_ms =
+            combo.require_prior_idle_ms > 0 ? (uint32_t)combo.require_prior_idle_ms : 0U;
+        wire_combo.slow_release = combo.slow_release;
+        wire_combo.layer_mask = combo.layer_mask;
+        if (local_id != UINT16_MAX) {
+            wire_combo.has_output = true;
+            wire_combo.output.which_target =
+                zmk_runtime_config_ActionReference_compiled_behavior_tag;
+            wire_combo.output.target.compiled_behavior.behavior_id = local_id;
+            wire_combo.output.target.compiled_behavior.param1 = combo.behavior.param1;
+            wire_combo.output.target.compiled_behavior.param2 = combo.behavior.param2;
+        }
+        wire_combo.key_positions.funcs.encode = encode_compiled_combo_positions;
+        wire_combo.key_positions.arg = &combo;
+        if (!pb_encode_tag_for_field(stream, field) ||
+            !pb_encode_submessage(stream, &zmk_runtime_config_ComboDefinition_msg, &wire_combo)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+zmk_studio_Response get_compiled_combos(const zmk_studio_Request *req) {
+    zmk_runtime_config_GetCompiledCombosResponse response =
+        zmk_runtime_config_GetCompiledCombosResponse_init_zero;
+
+    ARG_UNUSED(req);
+
+    response.combos.funcs.encode = encode_compiled_combos;
+    return RUNTIME_CONFIG_RESPONSE(get_compiled_combos, response);
 }
 
 zmk_studio_Response get_runtime_config(const zmk_studio_Request *req) {
@@ -1243,6 +1319,7 @@ ZMK_RPC_SUBSYSTEM_HANDLER(runtime_config, get_runtime_capabilities,
 ZMK_RPC_SUBSYSTEM_HANDLER(runtime_config, get_runtime_config_status,
                           ZMK_STUDIO_RPC_HANDLER_UNSECURED);
 ZMK_RPC_SUBSYSTEM_HANDLER(runtime_config, get_runtime_config, ZMK_STUDIO_RPC_HANDLER_UNSECURED);
+ZMK_RPC_SUBSYSTEM_HANDLER(runtime_config, get_compiled_combos, ZMK_STUDIO_RPC_HANDLER_UNSECURED);
 ZMK_RPC_SUBSYSTEM_HANDLER(runtime_config, begin_runtime_update, ZMK_STUDIO_RPC_HANDLER_SECURED);
 ZMK_RPC_SUBSYSTEM_HANDLER(runtime_config, upload_runtime_update_chunk,
                           ZMK_STUDIO_RPC_HANDLER_SECURED);
